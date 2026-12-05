@@ -28,46 +28,65 @@ rD693XKIHUCWOjMh1if6omGXKHH40QuME2gNa50+YPn1iYDl88uDbbMCAQI=
 -----END DH PARAMETERS-----
 """
 
-PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+PAGE = """<!doctype html><html lang=es><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=color-scheme content=dark>
 <title>Generador de certificados</title>
 <style>
 *{box-sizing:border-box}
-body{font-family:system-ui;max-width:480px;margin:40px auto;padding:0 16px}
-input,select{width:100%;padding:8px;font-size:16px}
-label.c{display:block;margin:6px 0}
-label.c input{width:auto}
-button{padding:10px 18px;font-size:16px}
-small{color:#666}
+body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#e6e8ee;
+background:radial-gradient(1200px 600px at 20% -10%,#1b2450 0,transparent 60%),radial-gradient(900px 500px at 100% 0,#2a1650 0,transparent 55%),#0b0d14;padding:24px 16px}
+.card{max-width:520px;margin:0 auto;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:20px;padding:28px 24px;backdrop-filter:blur(10px);box-shadow:0 20px 60px rgba(0,0,0,.45)}
+h1{margin:0 0 4px;font-size:24px;letter-spacing:-.02em}
+.sub{margin:0 0 22px;color:#8b90a3;font-size:14px}
+label{display:block;font-size:13px;color:#aab0c4;margin:0 0 6px}
+.f{margin-bottom:16px}
+input,select{width:100%;padding:12px 14px;font-size:16px;color:#fff;background:#12151f;border:1px solid #262b3d;border-radius:12px;outline:none;transition:.15s}
+input:focus,select:focus{border-color:#7c8cff;box-shadow:0 0 0 3px rgba(124,140,255,.2)}
+input::placeholder{color:#555b72}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.opts{margin:6px 0 20px;display:grid;gap:8px}
+.c{display:flex;align-items:center;gap:10px;margin:0;padding:11px 14px;background:#12151f;border:1px solid #262b3d;border-radius:12px;font-size:14px;color:#cfd3e3;cursor:pointer}
+.c input{width:18px;height:18px;padding:0;accent-color:#7c8cff;flex:none}
+button{width:100%;padding:14px;font-size:16px;font-weight:600;color:#fff;border:0;border-radius:12px;cursor:pointer;background:linear-gradient(135deg,#6a7bff,#a05cff);box-shadow:0 8px 24px rgba(106,123,255,.35);transition:.15s}
+button:hover{transform:translateY(-1px);filter:brightness(1.08)}
+.foot{margin:16px 0 0;text-align:center;color:#6b7089;font-size:12px}
 </style>
-<body>
-<h2>Generador de certificados</h2>
+<body><div class=card>
+<h1>Generador de certificados</h1>
+<p class=sub>Claves y certificados nuevos en cada descarga.</p>
 <form method=post action=/generate>
-<p><label>Dominio / Common Name<br><input name=cn value=localhost required></label></p>
-<p><label>Organizacion<br><input name=org value=Mi-Org></label></p>
-<p><label>Dias de validez<br><input name=days type=number value=365 min=1 max=3650></label></p>
-<p><label>Nombres alternativos (SAN), separados por coma<br><input name=sans placeholder="www.ejemplo.com, 192.168.1.10"></label></p>
-<p><label>Tipo de clave<br>
+<div class=f><label>Dominio / Common Name</label><input name=cn value=localhost required></div>
+<div class=row>
+<div class=f><label>Organizacion</label><input name=org value=Mi-Org></div>
+<div class=f><label>Dias de validez</label><input name=days type=number value=365 min=1 max=3650></div>
+</div>
+<div class=f><label>Nombres alternativos (SAN), separados por coma</label><input name=sans placeholder="www.ejemplo.com, 192.168.1.10"></div>
+<div class=row>
+<div class=f><label>Tipo de clave</label>
 <select name=keytype>
 <option value=rsa2048>RSA 2048</option>
 <option value=rsa3072>RSA 3072</option>
 <option value=rsa4096>RSA 4096</option>
 <option value=ec256>EC P-256</option>
 <option value=ec384>EC P-384</option>
-</select></label></p>
-<p><label>Modo<br>
+</select></div>
+<div class=f><label>Modo</label>
 <select name=mode>
 <option value=self>Autofirmado</option>
-<option value=ca>CA propia + certificado firmado por ella</option>
-</select></label></p>
-<label class=c><input type=checkbox name=p12 value=1> Incluir archivos .p12 (Windows) y .cer (Android)</label>
-<label class=c><input type=checkbox name=ios value=1> Incluir perfil iOS (.mobileconfig)</label>
-<label class=c><input type=checkbox name=iosonly value=1> Descargar solo el perfil iOS (para abrirlo directo en iPhone/iPad)</label>
-<label class=c><input type=checkbox name=crl value=1> Incluir CRL vacia (solo modo CA)</label>
-<label class=c><input type=checkbox name=dh value=1> Incluir dhparam.pem</label>
-<p><button>Generar y descargar .zip</button></p>
+<option value=ca>CA propia + certificado</option>
+</select></div>
+</div>
+<div class=opts>
+<label class=c><input type=checkbox name=p12 value=1> .p12 (Windows) y .cer (Android)</label>
+<label class=c><input type=checkbox name=ios value=1> Perfil iOS (.mobileconfig) en el zip</label>
+<label class=c><input type=checkbox name=iosonly value=1> Solo el perfil iOS (abrir directo en iPhone/iPad)</label>
+<label class=c><input type=checkbox name=crl value=1> CRL vacia (solo modo CA)</label>
+<label class=c><input type=checkbox name=dh value=1> dhparam.pem</label>
+</div>
+<button>Generar y descargar</button>
 </form>
-<p><small>Crea claves y certificados nuevos en cada peticion. No se guarda nada.</small></p>
-</body>"""
+<p class=foot>No se guarda nada en el servidor.</p>
+</div></body></html>"""
 
 PEM = serialization.Encoding.PEM
 NOENC = serialization.NoEncryption()
