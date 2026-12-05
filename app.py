@@ -49,6 +49,10 @@ input::placeholder{color:#555b72}
 .c input{width:18px;height:18px;padding:0;accent-color:#7c8cff;flex:none}
 button{width:100%;padding:14px;font-size:16px;font-weight:600;color:#fff;border:0;border-radius:12px;cursor:pointer;background:linear-gradient(135deg,#6a7bff,#a05cff);box-shadow:0 8px 24px rgba(106,123,255,.35);transition:.15s}
 button:hover{transform:translateY(-1px);filter:brightness(1.08)}
+details.help{margin-top:18px;background:#12151f;border:1px solid #262b3d;border-radius:12px;padding:12px 14px;color:#cfd3e3;font-size:14px}
+details.help summary{cursor:pointer;font-weight:600;color:#aab0c4}
+details.help ol{margin:10px 0;padding-left:20px;line-height:1.6}
+details.help p{margin:8px 0 0;color:#8b90a3;font-size:13px}
 .foot{margin:16px 0 0;text-align:center;color:#6b7089;font-size:12px}
 </style>
 <body><div class=card>
@@ -75,6 +79,7 @@ button:hover{transform:translateY(-1px);filter:brightness(1.08)}
 <option value=self>Autofirmado</option>
 <option value=ca>CA propia + certificado</option>
 <option value=mitm>CA para mitmproxy + iOS (trafico)</option>
+<option value=proxypin>CA para ProxyPin (sin PC)</option>
 </select></div>
 </div>
 <div class=f><label>Proxy para iOS (opcional): IP y puerto</label>
@@ -83,6 +88,7 @@ button:hover{transform:translateY(-1px);filter:brightness(1.08)}
 <div class=f><label>Nombre del WiFi (SSID)</label><input name=pssid placeholder="MiWiFi"></div>
 <div class=f><label>Contrasena WiFi (opcional)</label><input name=ppass type=password autocomplete=off></div>
 </div>
+<div class=f><label>Contrasena del .p12 para ProxyPin (vacio = proxypin)</label><input name=p12pass type=password autocomplete=off placeholder="proxypin"></div>
 <div class=f><label>Firmar perfil iOS como (opcional)</label><input name=sname value=Mtzisaac.m></div>
 <div class=opts>
 <label class=c><input type=checkbox name=p12 value=1> .p12 (Windows) y .cer (Android)</label>
@@ -93,6 +99,15 @@ button:hover{transform:translateY(-1px);filter:brightness(1.08)}
 </div>
 <button>Generar y descargar</button>
 </form>
+<details class=help>
+<summary>Como hacer la CA de confianza en iPhone</summary>
+<ol>
+<li>Abre el archivo .mobileconfig en Safari o en Archivos.</li>
+<li>Ve a Ajustes &gt; General &gt; VPN y gestion de dispositivos, toca el perfil y elige Instalar.</li>
+<li>Ve a Ajustes &gt; General &gt; Informacion &gt; Ajustes de confianza de certificados y activa la CA.</li>
+</ol>
+<p>Notas: el modo Autofirmado no es una CA y no aparece en esa lista. Que diga "No verificado" es normal. Para quitarlo: Ajustes &gt; General &gt; VPN y gestion de dispositivos &gt; toca el perfil &gt; Eliminar perfil.</p>
+</details>
 <p class=foot>No se guarda nada en el servidor.</p>
 </div></body></html>"""
 
@@ -282,6 +297,45 @@ def generate():
         px = {"host": host, "port": port, "ssid": ssid, "pw": d.get("ppass") or ""}
         want_ios = want_ios or "1"
     files = {}
+    if mode == "proxypin":
+        # ProxyPin (Importar CA P12) necesita clave privada + certificado CA en un P12.
+        # Se usa RSA porque ProxyPin firma los certificados de cada sitio con esta clave;
+        # 3DES + MAC SHA1 es el cifrado P12 que ProxyPin e iOS leen sin problemas.
+        bits = int(kind[3:]) if kind.startswith("rsa") else 2048
+        key = rsa.generate_private_key(public_exponent=65537, key_size=bits)
+        ca = make_ca(org, f"{org} ProxyPin CA", key, 3650)
+        pw = (d.get("p12pass") or "proxypin").encode()
+        enc = (serialization.PrivateFormat.PKCS12.encryption_builder()
+               .kdf_rounds(2048)
+               .key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC)
+               .hmac_hash(hashes.SHA1())
+               .build(pw))
+        files["ProxyPinCA.p12"] = pkcs12.serialize_key_and_certificates(
+            b"ProxyPin CA", key, ca, None, enc)
+        files["ProxyPinCA.crt"] = ca.public_bytes(PEM)
+        # Perfil solo con la CA: ProxyPin hace de proxy en el mismo telefono (VPN local),
+        # por eso no se agrega el WiFi con proxy manual aunque se llenen esos campos.
+        files["ProxyPinCA.mobileconfig"] = ios_profile(ca, f"{org} ProxyPin CA")
+        files["LEEME.txt"] = (
+            "1. En ProxyPin: Ajustes > HTTPS (certificado) > Importar CA P12 > elige ProxyPinCA.p12 "
+            "y escribe la contrasena " + ("que pusiste" if d.get("p12pass") else "proxypin") + ".\n"
+            "2. iPhone: abre ProxyPinCA.mobileconfig, instalalo en Ajustes > General > VPN y gestion de dispositivos "
+            "y activa la confianza en Ajustes > General > Informacion > Ajustes de confianza de certificados.\n"
+            "   Android: instala ProxyPinCA.crt en Ajustes > Seguridad > Cifrado y credenciales > Instalar certificado > Certificado de CA "
+            "(muchas apps de Android 7+ ignoran CAs de usuario).\n"
+            "3. Inicia la captura en ProxyPin. No uses proxy en el WiFi: ProxyPin trabaja como VPN local.\n"
+            "Las apps con certificate pinning no se pueden leer. Usalo solo en tus propios dispositivos "
+            "y guarda ProxyPinCA.p12 en secreto: contiene la clave privada.\n").encode()
+        if ios_only:
+            return send_file(io.BytesIO(files["ProxyPinCA.mobileconfig"]),
+                             mimetype="application/x-apple-aspen-config", as_attachment=True,
+                             download_name="ProxyPinCA.mobileconfig")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for n, c in files.items():
+                z.writestr(n, c)
+        buf.seek(0)
+        return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="proxypin-ca.zip")
     if mode == "mitm":
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048 if kind in ("ec256", "ec384") else int(kind[3:]))
         ca = make_ca("mitmproxy", "mitmproxy", key, 3650)
