@@ -373,6 +373,19 @@ def generate():
             b"mitmproxy", None, ca, None, NOENC)
         files["mitmproxy-ca-cert.mobileconfig"] = ios_profile(ca, "mitmproxy", px)
         files["mitmproxy-dhparam.pem"] = DHPARAM
+        mport = px["port"] if px else 8080
+        files["config.yaml"] = (
+            "# Copiar a ~/.mitmproxy/config.yaml (Windows: %%USERPROFILE%%\\.mitmproxy\\config.yaml)\n"
+            "listen_host: 0.0.0.0\n"
+            "listen_port: %d\n"
+            "mode:\n  - regular\n"
+            "ssl_insecure: false\n" % mport).encode()
+        files["iniciar-mitmproxy.txt"] = (
+            "Instala mitmproxy (https://mitmproxy.org) y ejecuta en tu computadora:\n\n"
+            "  mitmweb --listen-host 0.0.0.0 --listen-port %d\n\n"
+            "Abre http://127.0.0.1:8081 para ver el trafico de las apps del iPhone.\n"
+            "El iPhone y la computadora deben estar en la misma WiFi, con el proxy del WiFi apuntando a la IP de la computadora y el puerto %d.\n"
+            "Las apps con certificate pinning no se pueden leer con ninguna CA.\n" % (mport, mport)).encode()
         files["LEEME.txt"] = ("iPhone: abre mitmproxy-ca-cert.mobileconfig (o envialo por AirDrop/Archivos), instalalo en Ajustes > General > VPN y gestion de dispositivos, "
             "y activalo en Ajustes > General > Informacion > Ajustes de confianza de certificados.\n"
             "mitmproxy: copia mitmproxy-ca.pem, mitmproxy-ca-cert.pem y mitmproxy-dhparam.pem a ~/.mitmproxy/ (reemplaza los existentes).\n"
