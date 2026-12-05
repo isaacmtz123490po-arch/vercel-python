@@ -77,6 +77,12 @@ button:hover{transform:translateY(-1px);filter:brightness(1.08)}
 <option value=mitm>CA para mitmproxy + iOS (trafico)</option>
 </select></div>
 </div>
+<div class=f><label>Proxy para iOS (opcional): IP y puerto</label>
+<div class=row><input name=phost placeholder="192.168.1.50"><input name=pport type=number placeholder=8080 value=8080></div></div>
+<div class=row>
+<div class=f><label>Nombre del WiFi (SSID)</label><input name=pssid placeholder="MiWiFi"></div>
+<div class=f><label>Contrasena WiFi (opcional)</label><input name=ppass type=password autocomplete=off></div>
+</div>
 <div class=opts>
 <label class=c><input type=checkbox name=p12 value=1> .p12 (Windows) y .cer (Android)</label>
 <label class=c><input type=checkbox name=ios value=1> Perfil iOS (.mobileconfig) en el zip</label>
@@ -184,7 +190,7 @@ def make_crl(ca_key, ca_cert):
     )
 
 
-def ios_profile(cert, name):
+def ios_profile(cert, name, proxy=None):
     pid = str(uuid.uuid4()).upper()
     payload = {
         "PayloadType": "com.apple.security.root",
@@ -194,6 +200,26 @@ def ios_profile(cert, name):
         "PayloadDisplayName": name,
         "PayloadContent": cert.public_bytes(serialization.Encoding.DER),
     }
+    content = [payload]
+    if proxy:
+        wid = str(uuid.uuid4()).upper()
+        w = {
+            "PayloadType": "com.apple.wifi.managed",
+            "PayloadVersion": 1,
+            "PayloadIdentifier": "com.certgen.wifi." + wid,
+            "PayloadUUID": wid,
+            "PayloadDisplayName": "WiFi " + proxy["ssid"],
+            "SSID_STR": proxy["ssid"],
+            "HIDDEN_NETWORK": False,
+            "AutoJoin": True,
+            "EncryptionType": "WPA" if proxy["pw"] else "None",
+            "ProxyType": "Manual",
+            "ProxyServer": proxy["host"],
+            "ProxyServerPort": proxy["port"],
+        }
+        if proxy["pw"]:
+            w["Password"] = proxy["pw"]
+        content.append(w)
     pr = str(uuid.uuid4()).upper()
     return plistlib.dumps({
         "PayloadType": "Configuration",
@@ -202,7 +228,7 @@ def ios_profile(cert, name):
         "PayloadUUID": pr,
         "PayloadDisplayName": name,
         "PayloadDescription": "Instala el certificado " + name,
-        "PayloadContent": [payload],
+        "PayloadContent": content,
     })
 
 
@@ -228,6 +254,16 @@ def generate():
     want_p12, want_crl, want_dh = d.get("p12"), d.get("crl"), d.get("dh")
     want_ios, ios_only = d.get("ios") or d.get("iosonly"), d.get("iosonly")
 
+    px = None
+    host = (d.get("phost") or "").strip()
+    ssid = (d.get("pssid") or "").strip()
+    if host and ssid:
+        try:
+            port = int(d.get("pport") or 8080)
+        except ValueError:
+            port = 8080
+        px = {"host": host, "port": port, "ssid": ssid, "pw": d.get("ppass") or ""}
+        want_ios = want_ios or "1"
     files = {}
     if mode == "mitm":
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048 if kind in ("ec256", "ec384") else int(kind[3:]))
@@ -240,7 +276,7 @@ def generate():
             b"mitmproxy", key, ca, None, NOENC)
         files["mitmproxy-ca-cert.p12"] = pkcs12.serialize_key_and_certificates(
             b"mitmproxy", None, ca, None, NOENC)
-        files["mitmproxy-ca-cert.mobileconfig"] = ios_profile(ca, "mitmproxy")
+        files["mitmproxy-ca-cert.mobileconfig"] = ios_profile(ca, "mitmproxy", px)
         files["mitmproxy-dhparam.pem"] = DHPARAM
         files["LEEME.txt"] = ("iPhone: abre mitmproxy-ca-cert.mobileconfig (o envialo por AirDrop/Archivos), instalalo en Ajustes > General > VPN y gestion de dispositivos, "
             "y activalo en Ajustes > General > Informacion > Ajustes de confianza de certificados.\n"
@@ -275,7 +311,7 @@ def generate():
             files["cert.p12"] = pkcs12.serialize_key_and_certificates(
                 cn.encode(), leaf_key, leaf, [ca], NOENC)
         if want_ios:
-            files["ca.mobileconfig"] = ios_profile(ca, f"{org} CA")
+            files["ca.mobileconfig"] = ios_profile(ca, f"{org} CA", px)
         if want_crl:
             files["ca.crl"] = make_crl(ca_key, ca)
     else:
@@ -288,7 +324,7 @@ def generate():
             files["cert.p12"] = pkcs12.serialize_key_and_certificates(
                 cn.encode(), key, cert, None, NOENC)
     if want_ios and mode != "ca":
-        files["cert.mobileconfig"] = ios_profile(cert, cn)
+        files["cert.mobileconfig"] = ios_profile(cert, cn, px)
     if ios_only:
         n = "ca.mobileconfig" if mode == "ca" else "cert.mobileconfig"
         return send_file(io.BytesIO(files[n]), mimetype="application/x-apple-aspen-config",
