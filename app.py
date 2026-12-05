@@ -9,7 +9,7 @@ from cryptography import x509
 from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, ec
-from cryptography.hazmat.primitives.serialization import pkcs12
+from cryptography.hazmat.primitives.serialization import pkcs12, pkcs7
 
 app = Flask(__name__)
 
@@ -83,6 +83,7 @@ button:hover{transform:translateY(-1px);filter:brightness(1.08)}
 <div class=f><label>Nombre del WiFi (SSID)</label><input name=pssid placeholder="MiWiFi"></div>
 <div class=f><label>Contrasena WiFi (opcional)</label><input name=ppass type=password autocomplete=off></div>
 </div>
+<div class=f><label>Firmar perfil iOS como (opcional)</label><input name=sname value=Mtzisaac.m></div>
 <div class=opts>
 <label class=c><input type=checkbox name=p12 value=1> .p12 (Windows) y .cer (Android)</label>
 <label class=c><input type=checkbox name=ios value=1> Perfil iOS (.mobileconfig) en el zip</label>
@@ -190,6 +191,20 @@ def make_crl(ca_key, ca_cert):
     )
 
 
+def sign_profile(data, signer_name):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    n = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, signer_name)])
+    c = (x509.CertificateBuilder().subject_name(n).issuer_name(n)
+         .public_key(key.public_key()).serial_number(x509.random_serial_number())
+         .not_valid_before(now - datetime.timedelta(days=1))
+         .not_valid_after(now + datetime.timedelta(days=3650))
+         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+         .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=True, key_encipherment=False, data_encipherment=False, key_agreement=False, key_cert_sign=False, crl_sign=False, encipher_only=False, decipher_only=False), critical=True)
+         .sign(key, hashes.SHA256()))
+    return pkcs7.PKCS7SignatureBuilder().set_data(data).add_signer(c, key, hashes.SHA256()).sign(serialization.Encoding.DER, [pkcs7.PKCS7Options.Binary])
+
+
 def ios_profile(cert, name, proxy=None):
     pid = str(uuid.uuid4()).upper()
     payload = {
@@ -221,7 +236,7 @@ def ios_profile(cert, name, proxy=None):
             w["Password"] = proxy["pw"]
         content.append(w)
     pr = str(uuid.uuid4()).upper()
-    return plistlib.dumps({
+    out = plistlib.dumps({
         "PayloadType": "Configuration",
         "PayloadVersion": 1,
         "PayloadIdentifier": "com.certgen.profile." + pr,
@@ -230,6 +245,8 @@ def ios_profile(cert, name, proxy=None):
         "PayloadDescription": "Instala el certificado " + name,
         "PayloadContent": content,
     })
+    sname = (request.values.get("sname") or "").strip()[:63]
+    return sign_profile(out, sname) if sname else out
 
 
 @app.route("/")
