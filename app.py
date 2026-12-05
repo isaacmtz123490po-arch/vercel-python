@@ -74,6 +74,7 @@ button:hover{transform:translateY(-1px);filter:brightness(1.08)}
 <select name=mode>
 <option value=self>Autofirmado</option>
 <option value=ca>CA propia + certificado</option>
+<option value=mitm>CA para mitmproxy + iOS (trafico)</option>
 </select></div>
 </div>
 <div class=opts>
@@ -228,6 +229,33 @@ def generate():
     want_ios, ios_only = d.get("ios") or d.get("iosonly"), d.get("iosonly")
 
     files = {}
+    if mode == "mitm":
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048 if kind in ("ec256", "ec384") else int(kind[3:]))
+        ca = make_ca("mitmproxy", "mitmproxy", key, 3650)
+        ca_pem = ca.public_bytes(PEM)
+        files["mitmproxy-ca.pem"] = key_pem(key) + ca_pem
+        files["mitmproxy-ca-cert.pem"] = ca_pem
+        files["mitmproxy-ca-cert.cer"] = ca_pem
+        files["mitmproxy-ca.p12"] = pkcs12.serialize_key_and_certificates(
+            b"mitmproxy", key, ca, None, NOENC)
+        files["mitmproxy-ca-cert.p12"] = pkcs12.serialize_key_and_certificates(
+            b"mitmproxy", None, ca, None, NOENC)
+        files["mitmproxy-ca-cert.mobileconfig"] = ios_profile(ca, "mitmproxy")
+        files["mitmproxy-dhparam.pem"] = DHPARAM
+        files["LEEME.txt"] = ("iPhone: abre mitmproxy-ca-cert.mobileconfig (o envialo por AirDrop/Archivos), instalalo en Ajustes > General > VPN y gestion de dispositivos, "
+            "y activalo en Ajustes > General > Informacion > Ajustes de confianza de certificados.\n"
+            "mitmproxy: copia mitmproxy-ca.pem, mitmproxy-ca-cert.pem y mitmproxy-dhparam.pem a ~/.mitmproxy/ (reemplaza los existentes).\n"
+            "Guarda mitmproxy-ca.pem en secreto: contiene la clave privada.\n").encode()
+        if ios_only:
+            return send_file(io.BytesIO(files["mitmproxy-ca-cert.mobileconfig"]),
+                             mimetype="application/x-apple-aspen-config", as_attachment=True,
+                             download_name="mitmproxy-ca-cert.mobileconfig")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for n, c in files.items():
+                z.writestr(n, c)
+        buf.seek(0)
+        return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="mitmproxy-ca.zip")
     if mode == "ca":
         ca_key = new_key(kind)
         ca = make_ca(org, f"{org} CA", ca_key, 3650)
