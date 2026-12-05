@@ -4,6 +4,7 @@ import datetime
 import ipaddress
 import plistlib
 import uuid
+from urllib.parse import urlsplit
 from flask import Flask, request, send_file, render_template_string
 from cryptography import x509
 from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
@@ -83,7 +84,7 @@ details.help p{margin:8px 0 0;color:#8b90a3;font-size:13px}
 </select></div>
 </div>
 <div class=f><label>Proxy para iOS (opcional): IP y puerto</label>
-<div class=row><input name=phost placeholder="192.168.1.50"><input name=pport type=number placeholder=8080 value=8080></div></div>
+<div class=row><input name=phost placeholder="IP o URL: 192.168.1.50 / https://www.ejemplo.com"><input name=pport type=number placeholder="Puerto (8080)"></div></div>
 <div class=row>
 <div class=f><label>Nombre del WiFi (SSID)</label><input name=pssid placeholder="MiWiFi"></div>
 <div class=f><label>Contrasena WiFi (opcional)</label><input name=ppass type=password autocomplete=off></div>
@@ -125,9 +126,30 @@ def key_pem(key):
     return key.private_bytes(PEM, serialization.PrivateFormat.TraditionalOpenSSL, NOENC)
 
 
+def norm_host(text):
+    """Acepta URL (http/https/www/ruta/puerto) o IP y devuelve (host, puerto|None)."""
+    t = (text or "").strip()
+    if not t:
+        return "", None
+    u = urlsplit(t if "://" in t else "//" + t)
+    host = (u.hostname or "").strip().rstrip(".")
+    try:
+        port = u.port
+    except ValueError:
+        port = None
+    try:
+        host = str(ipaddress.ip_address(host))
+    except ValueError:
+        try:
+            host = host.encode("idna").decode().lower()
+        except UnicodeError:
+            host = ""
+    return host, port
+
+
 def parse_sans(text, cn):
     out, seen = [], set()
-    for item in [cn] + [s.strip() for s in (text or "").split(",")]:
+    for item in [norm_host(x)[0] for x in [cn] + (text or "").split(",")]:
         if not item or item in seen:
             continue
         seen.add(item)
@@ -287,11 +309,13 @@ def generate():
     want_ios, ios_only = d.get("ios") or d.get("iosonly"), d.get("iosonly")
 
     px = None
-    host = (d.get("phost") or "").strip()
+    host, url_port = norm_host(d.get("phost"))
     ssid = (d.get("pssid") or "").strip()
     if host and ssid:
         try:
-            port = int(d.get("pport") or 8080)
+            port = int(d.get("pport") or url_port or 8080)
+            if url_port and not (d.get("pport") or "").strip():
+                port = url_port
         except ValueError:
             port = 8080
         px = {"host": host, "port": port, "ssid": ssid, "pw": d.get("ppass") or ""}
