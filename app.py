@@ -2,6 +2,8 @@ import io
 import zipfile
 import datetime
 import ipaddress
+import plistlib
+import uuid
 from flask import Flask, request, send_file, render_template_string
 from cryptography import x509
 from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
@@ -58,6 +60,8 @@ small{color:#666}
 <option value=ca>CA propia + certificado firmado por ella</option>
 </select></label></p>
 <label class=c><input type=checkbox name=p12 value=1> Incluir archivos .p12 (Windows) y .cer (Android)</label>
+<label class=c><input type=checkbox name=ios value=1> Incluir perfil iOS (.mobileconfig)</label>
+<label class=c><input type=checkbox name=iosonly value=1> Descargar solo el perfil iOS (para abrirlo directo en iPhone/iPad)</label>
 <label class=c><input type=checkbox name=crl value=1> Incluir CRL vacia (solo modo CA)</label>
 <label class=c><input type=checkbox name=dh value=1> Incluir dhparam.pem</label>
 <p><button>Generar y descargar .zip</button></p>
@@ -160,6 +164,28 @@ def make_crl(ca_key, ca_cert):
     )
 
 
+def ios_profile(cert, name):
+    pid = str(uuid.uuid4()).upper()
+    payload = {
+        "PayloadType": "com.apple.security.root",
+        "PayloadVersion": 1,
+        "PayloadIdentifier": "com.certgen.cert." + pid,
+        "PayloadUUID": pid,
+        "PayloadDisplayName": name,
+        "PayloadContent": cert.public_bytes(serialization.Encoding.DER),
+    }
+    pr = str(uuid.uuid4()).upper()
+    return plistlib.dumps({
+        "PayloadType": "Configuration",
+        "PayloadVersion": 1,
+        "PayloadIdentifier": "com.certgen.profile." + pr,
+        "PayloadUUID": pr,
+        "PayloadDisplayName": name,
+        "PayloadDescription": "Instala el certificado " + name,
+        "PayloadContent": [payload],
+    })
+
+
 @app.route("/")
 def home():
     return render_template_string(PAGE)
@@ -180,6 +206,7 @@ def generate():
     mode = d.get("mode", "self")
     sans = parse_sans(d.get("sans"), cn)
     want_p12, want_crl, want_dh = d.get("p12"), d.get("crl"), d.get("dh")
+    want_ios, ios_only = d.get("ios") or d.get("iosonly"), d.get("iosonly")
 
     files = {}
     if mode == "ca":
@@ -200,6 +227,8 @@ def generate():
                 org.encode(), None, ca, None, NOENC)
             files["cert.p12"] = pkcs12.serialize_key_and_certificates(
                 cn.encode(), leaf_key, leaf, [ca], NOENC)
+        if want_ios:
+            files["ca.mobileconfig"] = ios_profile(ca, f"{org} CA")
         if want_crl:
             files["ca.crl"] = make_crl(ca_key, ca)
     else:
@@ -211,6 +240,12 @@ def generate():
             files["cert.cer"] = files["cert.pem"]
             files["cert.p12"] = pkcs12.serialize_key_and_certificates(
                 cn.encode(), key, cert, None, NOENC)
+    if want_ios and mode != "ca":
+        files["cert.mobileconfig"] = ios_profile(cert, cn)
+    if ios_only:
+        n = "ca.mobileconfig" if mode == "ca" else "cert.mobileconfig"
+        return send_file(io.BytesIO(files[n]), mimetype="application/x-apple-aspen-config",
+                         as_attachment=True, download_name=n)
     if want_dh:
         files["dhparam.pem"] = DHPARAM
 
